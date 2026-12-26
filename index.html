@@ -171,13 +171,13 @@ input[type=range]:disabled::-moz-range-thumb{background:#99b6b0}
 <main>
   <div id="msg">読み込んでいます…</div>
 
-  <!-- 最初の画面：クラスを選ぶ -->
+  <!-- 最初の画面：カテゴリを選ぶ -->
   <section class="screen" id="classScreen">
-    <p class="lead" id="classLead">クラスを選んでください。</p>
+    <p class="lead" id="classLead">カテゴリを選んでください。</p>
     <div id="classList"></div>
   </section>
 
-  <!-- クラスの中のフォルダを選ぶ -->
+  <!-- カテゴリの中のフォルダを選ぶ -->
   <section class="screen" id="folderScreen">
     <p class="lead">音声のパートを選んでください。</p>
     <div id="folderList"></div>
@@ -253,10 +253,10 @@ const CONFIG = {
   // 画面の見出し
   title: "Chami's Audio Player",
 
-  // クラスフォルダ直下にも音声を置いている場合の、その選択肢の表示名
+  // カテゴリフォルダ直下にも音声を置いている場合の、その選択肢の表示名
   rootLabel: 'その他の音声',
 
-  // クラス内の全音声をまとめて聞ける選択肢の表示名
+  // カテゴリ内の全音声をまとめて聞ける選択肢の表示名
   allLabel: '全てのファイル',
 
   // 'proxy' … GAS経由でダウンロードしてから再生（推奨・速度変更や巻き戻しが確実）
@@ -278,14 +278,19 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 保存できない端末 */ } }
 };
 
+/* ホーム画面のアイコンから、アプリとして開かれているか */
+function isHomeApp() {
+  return navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+}
+
 const audioCache = new Map();   // 音声ID → 読み込み（Promise）。先読みと再生で共用する
 const AUDIO_CACHE_MAX = 10;     // 端末のメモリを使いすぎないよう、古いものから捨てる
 let prefetchedFor = null;       // どの音声の再生中に先読み済みか
 
-let classes = [];        // クラス一覧 [{id,name}]
-let klass = null;        // 今選んでいるクラス
-let choicesOf = null;    // choices がどのクラスのものか（クラスID）
-let choices = [];        // クラス内で選べるフォルダ [{id,label,count,depth,files}]
+let classes = [];        // カテゴリ一覧 [{id,name}]
+let klass = null;        // 今選んでいるカテゴリ
+let choicesOf = null;    // choices がどのカテゴリのものか（カテゴリID）
+let choices = [];        // カテゴリ内で選べるフォルダ [{id,label,count,depth,files}]
 let folder = null;       // 今開いているフォルダ
 let files = [];
 let index = -1;
@@ -308,24 +313,36 @@ el('folderSelect').addEventListener('change', e => { go(klass.id, e.target.value
 
 /* ── 画面の移動 ───────────────────────────
    今どの画面かを履歴に持たせ、スマホの「戻る」でも1つ前の画面に戻れるようにする。
-   c = クラスID / f = フォルダID / up = 履歴の1つ前が、1つ上の画面かどうか
-   クラスを開くとURLが ?class=… になり、そのURLがそのまま「クラス別URL」になる */
+   c = カテゴリID / f = フォルダID / up = 履歴の1つ前が、1つ上の画面かどうか
+   カテゴリを開くとURLが ?category=… になり、そのURLがそのまま「カテゴリ別URL」になる */
 function here() { return history.state || {}; }
 
 function setView(c, f, replace) {
-  const url = location.pathname + (c ? '?class=' + encodeURIComponent(c) : '');
+  const url = location.pathname + (c ? '?category=' + encodeURIComponent(c) : '');
   const state = { c: c || null, f: f || null, up: replace ? !!here().up : true };
   history[replace ? 'replaceState' : 'pushState'](state, '', url);
 }
 function go(c, f, replace) { setView(c, f, replace); render(); }
 
+/* URLのIDからカテゴリを探す。メールやLINEを通すと、IDの大文字小文字が変わったり
+   末尾の記号が欠けたりすることがあるので、1つに絞れる場合はそれを採用する */
+function findClass(c) {
+  const exact = classes.find(x => x.id === c);
+  if (exact) return exact;
+  const key = c.trim().toLowerCase();
+  const near = key.length < 20 ? [] :
+    classes.filter(x => x.id.toLowerCase().startsWith(key) || key.startsWith(x.id.toLowerCase()));
+  return near.length === 1 ? near[0] : null;
+}
+
 function render() {
   const { c, f } = here();
   if (!c) { showClassScreen(); return; }
-  const target = classes.find(x => x.id === c);
+  const target = findClass(c);
+  if (target && target.id !== c) { setView(target.id, f, true); render(); return; }
   if (!target) {
     setView(null, null, true);
-    showClassScreen('このURLのクラスが見つかりません。クラスを選んでください。');
+    showClassScreen('このURLのカテゴリが見つかりません。カテゴリを選んでください。');
   } else if (choicesOf === c) {
     klass = target;
     showClassHome(f);
@@ -337,17 +354,17 @@ function render() {
 window.addEventListener('popstate', () => { if (classes.length) render(); });
 
 el('back').addEventListener('click', () => {
-  // 音声一覧 → フォルダ選択 → クラス選択 の順に戻る（フォルダが1つだけなら直接クラス選択へ）
+  // 音声一覧 → フォルダ選択 → カテゴリ選択 の順に戻る（フォルダが1つだけなら直接カテゴリ選択へ）
   if (here().up) history.back();
   else go(here().f && choices.length > 1 ? here().c : null, null, true);
 });
 
-/* ── クラス ───────────────────────────── */
+/* ── カテゴリ ───────────────────────────── */
 async function loadClasses(refresh) {
   const token = ++viewToken;
   document.body.dataset.screen = 'classes';
   showMessage('読み込んでいます…');
-  // クラス別URLで来たときは、クラス一覧と中身を同時に取りに行って待ち時間を減らす
+  // カテゴリ別URLで来たときは、カテゴリ一覧と中身を同時に取りに行って待ち時間を減らす
   const c = here().c;
   const early = c && choicesOf !== c ? api('class', refresh, { id: c }) : null;
   if (early) early.catch(() => {});
@@ -357,7 +374,7 @@ async function loadClasses(refresh) {
     if (!info.ok) throw new Error(info.error);
     if (!info.classes) throw new Error('GAS（Code.gs）が古いバージョンのままです');
     classes = info.classes;
-    if (!classes.length) { showMessage('クラスのフォルダがまだありません。'); return; }
+    if (!classes.length) { showMessage('カテゴリのフォルダがまだありません。'); return; }
     if (early && here().c === c && classes.some(x => x.id === c)) openClass(classes.find(x => x.id === c), false, early);
     else render();
   } catch (e) {
@@ -368,14 +385,14 @@ async function loadClasses(refresh) {
 function showClassScreen(lead) {
   viewToken++;
   klass = null;
-  el('classLead').textContent = lead || 'クラスを選んでください。';
+  el('classLead').textContent = lead || 'カテゴリを選んでください。';
   const box = el('classList');
   box.innerHTML = '';
   classes.forEach(c => box.appendChild(card(c.name, '', ICON_CLASS, () => go(c.id))));
-  showScreen('classes', CONFIG.title, classes.length + 'クラス');
+  showScreen('classes', CONFIG.title, classes.length + 'カテゴリ');
 }
 
-/* クラスを開く。フォルダも音声の一覧も、この1回の通信でまとめて受け取る */
+/* カテゴリを開く。フォルダも音声の一覧も、この1回の通信でまとめて受け取る */
 async function openClass(c, refresh, early) {
   const token = ++viewToken;
   klass = c;
@@ -394,7 +411,7 @@ async function openClass(c, refresh, early) {
       label: f.path || (info.folders.length > 1 ? CONFIG.rootLabel : c.name),
       count: f.files.length, depth: f.depth, files: f.files
     }));
-    if (!choices.length) { showMessage('このクラスには音声がまだありません。'); return; }
+    if (!choices.length) { showMessage('このカテゴリには音声がまだありません。'); return; }
 
     // フォルダが2つ以上あるときだけ「全てのファイル」を先頭に置く
     if (choices.length > 1) {
@@ -408,13 +425,14 @@ async function openClass(c, refresh, early) {
     buildSelect();
 
     choicesOf = c.id;
+    if (isHomeApp()) store.set('player.category', c.id);   // 次にアイコンから開いたときのため
     showClassHome(here().f);
   } catch (e) {
     if (token === viewToken) showError(e);
   }
 }
 
-/* クラスの中を表示する。folderId があればそのフォルダ、なければフォルダ選択画面 */
+/* カテゴリの中を表示する。folderId があればそのフォルダ、なければフォルダ選択画面 */
 function showClassHome(folderId) {
   const target = choices.find(x => x.id === folderId);
   if (target) openFolder(target);
@@ -431,7 +449,7 @@ function api(action, refresh, params) {
 /* ── フォルダ選択画面 ─────────────────── */
 const ICON_ALL = '<path d="M4 6h16M4 12h16M4 18h10"/>';
 const ICON_FOLDER = '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>';
-const ICON_CLASS = '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.4c2.2.8 3.5 2.8 3.5 5.6"/>';
+const ICON_CLASS = '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>';
 
 function card(name, note, icon, onClick) {
   const b = document.createElement('button');
@@ -755,7 +773,7 @@ async function checkUpdate() {
   try {
     // 切り替えても直らない場合に、読み込みを繰り返さないための歯止め（5分に1回まで）
     if (Date.now() - Number(sessionStorage.getItem('player.updated') || 0) < 5 * 60 * 1000) return;
-    const res = await fetch(location.pathname, { cache: 'reload' });
+    const res = await fetch(location.pathname + location.search, { cache: 'reload' });
     if (!res.ok) return;
     const html = (await res.text()).replace(/\r\n?/g, '\n');
     if (!html.includes('</html>')) return;
@@ -771,9 +789,13 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* ── 開始（すべての準備が終わってから） ── */
-if (!history.state) {
-  const c = new URLSearchParams(location.search).get('class');
-  history.replaceState({ c: c || null, f: null, up: false }, '');
+{
+  // どのカテゴリを開くかは、履歴ではなくURLを正とする（以前配った ?class= のURLも使える）
+  const q = new URLSearchParams(location.search);
+  let c = q.get('category') || q.get('class') || null;
+  // iPhoneのホーム画面から開くと、URLの ?以降 が失われることがある。そのときは前回のカテゴリを開く
+  if (!c && isHomeApp()) c = store.get('player.category');
+  if (!here().c || here().c !== c) setView(c, null, true);
 }
 loadClasses();
 checkUpdate();
